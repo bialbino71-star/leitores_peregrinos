@@ -363,6 +363,35 @@ def get_credentials():
         scopes=["https://www.googleapis.com/auth/spreadsheets"]
     )
 
+def gravar_celula(ws, linha, coluna, valor):
+    """Grava uma célula com proteção contra falhas passageiras do Google (cota por minuto 429 ou erros
+    5xx): tenta de novo até 4 vezes, esperando um pouco mais a cada vez. Se ainda assim falhar, mostra
+    na tela o motivo REAL informado pelo Google (o Streamlit Cloud esconde a mensagem de erros não
+    tratados) e interrompe a tela, sem derrubar o app."""
+    ultimo_erro = None
+    for tentativa in range(4):
+        try:
+            return ws.update_cell(linha, coluna, valor)
+        except gspread.exceptions.APIError as erro_api:
+            ultimo_erro = erro_api
+            try:
+                codigo = int(erro_api.response.status_code)
+            except Exception:
+                codigo = 0
+            if codigo in (429, 500, 502, 503, 504) and tentativa < 3:
+                time.sleep(2 * (tentativa + 1))
+                continue
+            break
+    try:
+        dados_erro = ultimo_erro.response.json().get("error", {})
+        motivo = f"{dados_erro.get('status', '')} {dados_erro.get('message', '')}".strip() or str(ultimo_erro)
+        codigo_txt = dados_erro.get("code", "")
+    except Exception:
+        motivo, codigo_txt = str(ultimo_erro), ""
+    st.error(f"Não foi possível gravar na planilha (código {codigo_txt}): {motivo}")
+    st.caption("Se for \"limite de requisições\", aguarde 1 minuto e tente de novo.")
+    st.stop()
+
 def get_connection():
     creds = get_credentials()
     client = gspread.authorize(creds)
@@ -841,7 +870,7 @@ def excluir_lote(sh, lote, usuario):
                                     ("EXCLUIDO_EM", agora_brasil().strftime("%d/%m/%Y %H:%M:%S")),
                                     ("EXCLUIDO_POR", usuario)):
                 if nome_col in cabecalho:
-                    ws_lotes.update_cell(numero, cabecalho.index(nome_col) + 1, valor)
+                    gravar_celula(ws_lotes, numero, cabecalho.index(nome_col) + 1, valor)
             break
     return len(linhas)
 
@@ -970,7 +999,7 @@ def salvar_roteiro(sh, data_str, horario_str, link):
     horario_norm = normalizar_horario(horario_str)
     for idx, row in enumerate(dados[1:], start=2):
         if len(row) > 1 and row[0].strip() == data_str and normalizar_horario(row[1]) == horario_norm:
-            ws_roteiros.update_cell(idx, 3, link)
+            gravar_celula(ws_roteiros, idx, 3, link)
             return
     ws_roteiros.append_row([data_str, horario_str, link])
 
@@ -1033,10 +1062,10 @@ def consumir_penalidade(sh, leitor):
                         if col_faltas:
                             faltas_atual = l_row[col_faltas - 1].strip() if len(l_row) >= col_faltas and l_row[col_faltas - 1].strip().isdigit() else "0"
                             novo_faltas = int(faltas_atual) + 1
-                            ws_leitores.update_cell(r_idx, col_faltas, str(novo_faltas))
+                            gravar_celula(ws_leitores, r_idx, col_faltas, str(novo_faltas))
                         if col_data_aviso:
                             timestamp_aviso = agora_brasil().strftime("%d/%m/%Y %H:%M")
-                            ws_leitores.update_cell(r_idx, col_data_aviso, timestamp_aviso)
+                            gravar_celula(ws_leitores, r_idx, col_data_aviso, timestamp_aviso)
                         break
             except Exception:
                 pass
@@ -1072,8 +1101,8 @@ def registrar_suspensao(sh, leitor, motivo=""):
     hoje_str = date.today().strftime("%d/%m/%Y")
     for idx, row in enumerate(dados[1:], start=2):
         if len(row) > 0 and row[0].strip().upper() == leitor.strip().upper():
-            ws_sus.update_cell(idx, 2, hoje_str)
-            ws_sus.update_cell(idx, 3, motivo)
+            gravar_celula(ws_sus, idx, 2, hoje_str)
+            gravar_celula(ws_sus, idx, 3, motivo)
             return
     ws_sus.append_row([leitor, hoje_str, motivo])
 
@@ -1161,7 +1190,7 @@ def travar_dia(sh, data_str, motivo=""):
     dados = ws_trava.get_all_values()
     for idx, row in enumerate(dados[1:], start=2):
         if len(row) > 0 and row[0].strip() == data_str.strip():
-            ws_trava.update_cell(idx, 2, motivo)
+            gravar_celula(ws_trava, idx, 2, motivo)
             return
     ws_trava.append_row([data_str, motivo])
 
@@ -1303,7 +1332,7 @@ def processar_tentativa_cancelamento(sh, nome_usuario, dia_evento):
                         if col_faltas:
                             faltas_atual = l_row[col_faltas - 1].strip() if len(l_row) >= col_faltas and l_row[col_faltas - 1].strip().isdigit() else "0"
                             novo_faltas = int(faltas_atual) + 1
-                            ws_leitores.update_cell(r_idx, col_faltas, str(novo_faltas))
+                            gravar_celula(ws_leitores, r_idx, col_faltas, str(novo_faltas))
                         break
             except Exception:
                 pass
@@ -1557,7 +1586,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                     else:
                         sh_conn = get_connection()
                         ws_live = sh_conn.worksheet("Escala")
-                        ws_live.update_cell(idx + 2, colunas_escala['COMENTARISTA'], val_salvar)
+                        gravar_celula(ws_live, idx + 2, colunas_escala['COMENTARISTA'], val_salvar)
                         carregar_dados_escala.clear()
                         st.session_state[f"alterando_com_{idx}"] = False
                         st.success("Alterado com sucesso!")
@@ -1583,7 +1612,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                     else:
                         sh_conn = get_connection()
                         ws_live = sh_conn.worksheet("Escala")
-                        ws_live.update_cell(idx + 2, colunas_escala['COMENTARISTA'], usuario_atual)
+                        gravar_celula(ws_live, idx + 2, colunas_escala['COMENTARISTA'], usuario_atual)
                         carregar_dados_escala.clear()
                         mensagem_penalidade = consumir_penalidade(sh_conn, usuario_atual)
                         st.success("Escalado como Comentarista!")
@@ -1597,7 +1626,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                         sh_conn = get_connection()
                         if processar_tentativa_cancelamento(sh_conn, usuario_atual, dia):
                             ws_live = sh_conn.worksheet("Escala")
-                            ws_live.update_cell(idx + 2, colunas_escala['COMENTARISTA'], "")
+                            gravar_celula(ws_live, idx + 2, colunas_escala['COMENTARISTA'], "")
                             carregar_dados_escala.clear()
                             st.success("Cancelado com sucesso!")
                             time.sleep(2.5)
@@ -1630,7 +1659,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                 else:
                     sh_conn = get_connection()
                     ws_live = sh_conn.worksheet("Escala")
-                    ws_live.update_cell(idx + 2, colunas_escala['LEITURA1'], val_salvar)
+                    gravar_celula(ws_live, idx + 2, colunas_escala['LEITURA1'], val_salvar)
                     carregar_dados_escala.clear()
                     st.session_state[f"alterando_l1_{idx}"] = False
                     st.success("Alterado com sucesso!")
@@ -1656,7 +1685,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                 else:
                     sh_conn = get_connection()
                     ws_live = sh_conn.worksheet("Escala")
-                    ws_live.update_cell(idx + 2, colunas_escala['LEITURA1'], usuario_atual)
+                    gravar_celula(ws_live, idx + 2, colunas_escala['LEITURA1'], usuario_atual)
                     carregar_dados_escala.clear()
                     mensagem_penalidade = consumir_penalidade(sh_conn, usuario_atual)
                     st.success("Escalado na 1ª Leitura!")
@@ -1670,7 +1699,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                     sh_conn = get_connection()
                     if processar_tentativa_cancelamento(sh_conn, usuario_atual, dia):
                         ws_live = sh_conn.worksheet("Escala")
-                        ws_live.update_cell(idx + 2, colunas_escala['LEITURA1'], "")
+                        gravar_celula(ws_live, idx + 2, colunas_escala['LEITURA1'], "")
                         carregar_dados_escala.clear()
                         st.success("Cancelado com sucesso!")
                         time.sleep(2.5)
@@ -1704,7 +1733,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                     else:
                         sh_conn = get_connection()
                         ws_live = sh_conn.worksheet("Escala")
-                        ws_live.update_cell(idx + 2, colunas_escala['LEITURA2'], val_salvar)
+                        gravar_celula(ws_live, idx + 2, colunas_escala['LEITURA2'], val_salvar)
                         carregar_dados_escala.clear()
                         st.session_state[f"alterando_l2_{idx}"] = False
                         st.success("Alterado com sucesso!")
@@ -1730,7 +1759,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                     else:
                         sh_conn = get_connection()
                         ws_live = sh_conn.worksheet("Escala")
-                        ws_live.update_cell(idx + 2, colunas_escala['LEITURA2'], usuario_atual)
+                        gravar_celula(ws_live, idx + 2, colunas_escala['LEITURA2'], usuario_atual)
                         carregar_dados_escala.clear()
                         mensagem_penalidade = consumir_penalidade(sh_conn, usuario_atual)
                         st.success("Escalado na 2ª Leitura!")
@@ -1744,7 +1773,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                         sh_conn = get_connection()
                         if processar_tentativa_cancelamento(sh_conn, usuario_atual, dia):
                             ws_live = sh_conn.worksheet("Escala")
-                            ws_live.update_cell(idx + 2, colunas_escala['LEITURA2'], "")
+                            gravar_celula(ws_live, idx + 2, colunas_escala['LEITURA2'], "")
                             carregar_dados_escala.clear()
                             st.success("Cancelado com sucesso!")
                             time.sleep(2.5)
