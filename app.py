@@ -388,7 +388,11 @@ def gravar_celula(ws, linha, coluna, valor):
         codigo_txt = dados_erro.get("code", "")
     except Exception:
         motivo, codigo_txt = str(ultimo_erro), ""
-    st.error(f"Não foi possível gravar na planilha (código {codigo_txt}): {motivo}")
+    try:
+        celula_txt = f"aba {ws.title}, célula {gspread.utils.rowcol_to_a1(linha, coluna)}"
+    except Exception:
+        celula_txt = "célula desconhecida"
+    st.error(f"Não foi possível gravar na planilha ({celula_txt}; código {codigo_txt}): {motivo}")
     st.caption("Se for \"limite de requisições\", aguarde 1 minuto e tente de novo.")
     st.stop()
 
@@ -1258,9 +1262,18 @@ def limite_mensal_atingido(escala, nome_usuario, data_referencia):
         return False
     return contar_servicos_no_mes(escala, nome_usuario, data_referencia) >= limite_mensal_do_perfil()
 
+# Datas especiais (todo ano) em que só leitores do Grupo A podem se escalar, além das Solenidades:
+# 24/12, 25/12, 31/12 e 01/01  ->  (dia, mês)
+DATAS_ESPECIAIS_SO_GRUPO_A = {(24, 12), (25, 12), (31, 12), (1, 1)}
+
+def eh_data_especial_so_grupo_a(dia_str):
+    data_evento = extrair_data_evento(dia_str)
+    return data_evento is not None and (data_evento.day, data_evento.month) in DATAS_ESPECIAIS_SO_GRUPO_A
+
 def grupo_b_restrito(row):
-    """Grupo B (leitores em formação) só pode se escalar de segunda a sexta,
-    nunca em fins de semana, Solenidades ou Novenas. Grupo A não tem essa restrição."""
+    """Grupo B (leitores em formação) só pode se escalar de segunda a sexta, e nunca em Solenidades,
+    Novenas ou nas datas especiais 24/12, 25/12, 31/12 e 01/01 (dias exclusivos do Grupo A).
+    Grupo A não tem essa restrição."""
     if st.session_state.user_grupo != "B":
         return False
     dia = str(row.get('DIA', ''))
@@ -1269,6 +1282,8 @@ def grupo_b_restrito(row):
     if eh_fim_de_semana(dia):
         return True
     if solenidade == 'SIM' or novena == 'SIM':
+        return True
+    if eh_data_especial_so_grupo_a(dia):
         return True
     return False
 
@@ -1677,7 +1692,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                         msg_susp += f" Motivo: {info_suspensao['motivo']}"
                     st.error(msg_susp)
                 elif grupo_b_restrito(row):
-                    st.error("Leitores do Grupo B só podem se escalar de segunda a sexta, exceto Solenidades e Novenas.")
+                    st.error("Este dia é exclusivo do Grupo A (fins de semana, Solenidades, Novenas, 24/12, 25/12, 31/12 e 01/01). Leitores do Grupo B só podem se escalar nos demais dias de semana.")
                 elif limite_mensal_atingido(escala_data, usuario_atual, data_evento_atual):
                     st.error(f"Você já atingiu o limite de {limite_mensal_do_perfil()} serviços neste mês")
                 elif usuario_ja_escalado_no_dia(escala_data, dia, usuario_atual):
@@ -1751,7 +1766,7 @@ def renderizar_evento(idx, row, modo_aguardando=False):
                             msg_susp += f" Motivo: {info_suspensao['motivo']}"
                         st.error(msg_susp)
                     elif grupo_b_restrito(row):
-                        st.error("Leitores do Grupo B só podem se escalar de segunda a sexta, exceto Solenidades e Novenas.")
+                        st.error("Este dia é exclusivo do Grupo A (fins de semana, Solenidades, Novenas, 24/12, 25/12, 31/12 e 01/01). Leitores do Grupo B só podem se escalar nos demais dias de semana.")
                     elif limite_mensal_atingido(escala_data, usuario_atual, data_evento_atual):
                         st.error(f"Você já atingiu o limite de {limite_mensal_do_perfil()} serviços neste mês")
                     elif usuario_ja_escalado_no_dia(escala_data, dia, usuario_atual):
