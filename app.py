@@ -1264,15 +1264,26 @@ def limite_mensal_atingido(escala, nome_usuario, data_referencia):
 
 def valor_novena(row):
     """Valor normalizado da coluna NOVENA: '' (não é novena), 'SIM' (com comentarista) ou 'SIM-SC' (sem comentarista).
-    Aceita maiúsculas/minúsculas, espaços sobrando e 'SIM - SC' / 'SIM SC'."""
-    v = str(row.get('NOVENA', '')).strip().upper().replace(" ", "")
-    return v
+    Tolerante: maiúsculas/minúsculas, espaços, travessões diferentes ('–', '—'), 'SIM SC', 'SIM (sem comentarista)'."""
+    bruto = row.get('NOVENA', None)
+    if bruto is None:  # cabeçalho escrito diferente ('Novena', 'NOVENA ' etc.)
+        for k, val in row.items():
+            if str(k).strip().upper() == 'NOVENA':
+                bruto = val
+                break
+    v = str(bruto if bruto is not None else '').strip().upper()
+    if not v.startswith('SIM'):
+        return ''
+    resto = v[3:]
+    if 'SC' in resto or 'SEM' in resto:
+        return 'SIM-SC'
+    return 'SIM'
 
 def eh_novena(row):
-    return valor_novena(row) in ('SIM', 'SIM-SC', 'SIMSC')
+    return valor_novena(row) in ('SIM', 'SIM-SC')
 
 def novena_sem_comentarista(row):
-    return valor_novena(row) in ('SIM-SC', 'SIMSC')
+    return valor_novena(row) == 'SIM-SC'
 
 # Datas especiais (todo ano) em que só leitores do Grupo A podem se escalar, além das Solenidades:
 # 24/12, 25/12, 31/12 e 01/01  ->  (dia, mês)
