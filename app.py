@@ -1262,6 +1262,18 @@ def limite_mensal_atingido(escala, nome_usuario, data_referencia):
         return False
     return contar_servicos_no_mes(escala, nome_usuario, data_referencia) >= limite_mensal_do_perfil()
 
+def valor_novena(row):
+    """Valor normalizado da coluna NOVENA: '' (não é novena), 'SIM' (com comentarista) ou 'SIM-SC' (sem comentarista).
+    Aceita maiúsculas/minúsculas, espaços sobrando e 'SIM - SC' / 'SIM SC'."""
+    v = str(row.get('NOVENA', '')).strip().upper().replace(" ", "")
+    return v
+
+def eh_novena(row):
+    return valor_novena(row) in ('SIM', 'SIM-SC', 'SIMSC')
+
+def novena_sem_comentarista(row):
+    return valor_novena(row) in ('SIM-SC', 'SIMSC')
+
 # Datas especiais (todo ano) em que só leitores do Grupo A podem se escalar, além das Solenidades:
 # 24/12, 25/12, 31/12 e 01/01  ->  (dia, mês)
 DATAS_ESPECIAIS_SO_GRUPO_A = {(24, 12), (25, 12), (31, 12), (1, 1)}
@@ -1278,10 +1290,9 @@ def grupo_b_restrito(row):
         return False
     dia = str(row.get('DIA', ''))
     solenidade = str(row.get('SOLENIDADE', 'NÃO')).strip().upper()
-    novena = str(row.get('NOVENA', 'NÃO')).strip().upper()
     if eh_fim_de_semana(dia):
         return True
-    if solenidade == 'SIM' or novena == 'SIM':
+    if solenidade == 'SIM' or eh_novena(row):
         return True
     if eh_data_especial_so_grupo_a(dia):
         return True
@@ -1363,11 +1374,12 @@ def eh_dia_4(dia_str):
     return d is not None and d.day == 4
 
 def deve_exibir_comentarista(row):
-    """Comentarista abre em fins de semana, solenidades, todo dia 4 do mês, e em dias marcados como NOVENA (mesmo em dia de semana)."""
+    """Comentarista abre em fins de semana, solenidades, todo dia 4 do mês e em dias com NOVENA = SIM (mesmo em dia de semana). NOVENA = SIM-SC (sem comentarista) não abre o comentarista por conta da novena."""
     dia = str(row.get('DIA', ''))
     solenidade = str(row.get('SOLENIDADE', 'NÃO')).strip().upper()
-    novena = str(row.get('NOVENA', 'NÃO')).strip().upper()
-    return eh_fim_de_semana(dia) or solenidade == 'SIM' or eh_dia_4(dia) or novena == 'SIM'
+    # Novena abre o comentarista, exceto a variante SIM-SC (sem comentarista).
+    novena_abre = eh_novena(row) and not novena_sem_comentarista(row)
+    return eh_fim_de_semana(dia) or solenidade == 'SIM' or eh_dia_4(dia) or novena_abre
 
 def deve_exibir_leitura2(row):
     """2ª Leitura abre só em fins de semana e solenidades (dia 4 e NOVENA em dia de semana NÃO abrem a 2ª Leitura)."""
@@ -1542,6 +1554,8 @@ def renderizar_evento(idx, row, modo_aguardando=False):
         header_text += " ✨ *(Solenidade)*"
     if eh_dia_4(dia):
         header_text += " *(Missa da Saúde)*"
+    if eh_novena(row):
+        header_text += " 🕯️ *(Novena)*"
     st.markdown(header_text)
 
     if eh_dia_4(dia):
