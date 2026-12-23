@@ -522,6 +522,10 @@ def obter_horarios_padrao():
     except Exception:
         return {}
 
+# Programação especial de Natal: 24/12, 25/12, 31/12 e 01/01 têm missa às 18h (roteiros e intenções).
+DATAS_PROGRAMACAO_NATAL = {(24, 12), (25, 12), (31, 12), (1, 1)}
+HORARIO_PROGRAMACAO_NATAL = "18:00"
+
 def horarios_disponiveis_para_data(data_selecionada, escala, horarios_padrao_data):
     """Lista fechada de horários possíveis para a data (sem digitação livre):
     1) Tenta pela tabela Horarios_Padrao (DOMINGO, SABADO, DIA_SEMANA, DIA4_SEMANA, DIA4_FDS);
@@ -538,11 +542,14 @@ def horarios_disponiveis_para_data(data_selecionada, escala, horarios_padrao_dat
     else:
         tipo = "DIA_SEMANA"
 
+    # Programação especial de Natal: nessas datas existe também a missa das 18h.
+    extras = {HORARIO_PROGRAMACAO_NATAL} if (data_selecionada.day, data_selecionada.month) in DATAS_PROGRAMACAO_NATAL else set()
+
     lista = horarios_padrao_data.get(tipo, [])
     if lista:
-        return lista
+        return sorted(set(lista) | extras)
 
-    horarios_reais = set()
+    horarios_reais = set(extras)
     for r in escala:
         d = extrair_data_evento(str(r.get('DIA', '')))
         if d == data_selecionada:
