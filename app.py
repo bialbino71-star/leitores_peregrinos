@@ -2201,11 +2201,16 @@ elif st.session_state.pagina == "orientacoes":
 elif st.session_state.pagina == "escala_geral":
     st.subheader("Escala Geral do Mês")
 
+    # Por padrão mostra TODAS as datas da escala a partir de hoje (com ou sem leitores escalados).
+    _datas_escala = [extrair_data_evento(str(r.get('DIA', ''))) for r in escala_data]
+    _datas_escala = [d for d in _datas_escala if d is not None]
+    data_fim_padrao_escala_geral = max([date.today()] + _datas_escala)
+
     col_data_ini, col_data_fim = st.columns(2)
     with col_data_ini:
         data_filtro_inicio = st.date_input("De:", value=date.today(), format="DD/MM/YYYY", key="escala_geral_data_inicio")
     with col_data_fim:
-        data_filtro_fim = st.date_input("Até:", value=date.today() + timedelta(days=30), format="DD/MM/YYYY", key="escala_geral_data_fim")
+        data_filtro_fim = st.date_input("Até:", value=data_fim_padrao_escala_geral, format="DD/MM/YYYY", key="escala_geral_data_fim")
 
     if data_filtro_fim < data_filtro_inicio:
         st.error("A data final não pode ser anterior à data inicial.")
