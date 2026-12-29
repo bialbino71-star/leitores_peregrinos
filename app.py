@@ -1249,19 +1249,106 @@ def contar_servicos_no_mes(escala, nome_usuario, data_referencia):
             count += 1
     return count
 
-LIMITE_SERVICOS_NO_MES_PADRAO = 2
-LIMITE_SERVICOS_NO_MES_COMENTARISTA = 4
-LIMITE_SERVICOS_NO_MES_COMENTARISTA_TEMPORARIO = 8
-DATA_FIM_LIMITE_TEMPORARIO = date(2026, 9, 30)
+# --- LIMITES DE SERVIÇO (gerenciados pelo ADM em Menu ADM > Limites de Serviço) ---
+# Aba "Limites_Servico": TIPO (LEITOR / COMENTARISTA), PADRAO, TEMPORARIO, VIGENCIA_FIM.
+# O limite temporário vale até a data de VIGENCIA_FIM (inclusive) e sobrepõe o padrão; depois dela,
+# o app volta sozinho ao limite padrão. Sem a aba, valem os padrões iniciais abaixo.
+LIMITE_SERVICOS_NO_MES_PADRAO = 2          # padrão inicial do leitor (perfil 1)
+LIMITE_SERVICOS_NO_MES_COMENTARISTA = 4    # padrão inicial do comentarista (perfil 2)
+TIPOS_LIMITE = ("LEITOR", "COMENTARISTA")
+CABECALHO_LIMITES = ["TIPO", "PADRAO", "TEMPORARIO", "VIGENCIA_FIM"]
+
+def _limites_iniciais():
+    return {
+        "LEITOR": {"padrao": LIMITE_SERVICOS_NO_MES_PADRAO, "temp": None, "fim": None},
+        "COMENTARISTA": {"padrao": LIMITE_SERVICOS_NO_MES_COMENTARISTA, "temp": None, "fim": None},
+    }
+
+def _para_int_ou_none(v):
+    try:
+        t = str(v).strip()
+        return int(float(t)) if t != "" else None
+    except (ValueError, TypeError):
+        return None
+
+def _para_data_ou_none(v):
+    t = str(v).strip()
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d/%m/%y"):
+        try:
+            return datetime.strptime(t, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+@st.cache_data(ttl=60)
+def obter_limites_servico():
+    """Lê a aba 'Limites_Servico' e devolve {'LEITOR': {padrao, temp, fim}, 'COMENTARISTA': {...}}.
+    Se a aba não existir (ou der erro), devolve os padrões iniciais, sem limite temporário."""
+    limites = _limites_iniciais()
+    try:
+        sh = get_connection()
+        ws = sh.worksheet("Limites_Servico")
+        for r in ws.get_all_records():
+            tipo = str(r.get("TIPO", "")).strip().upper()
+            if tipo not in limites:
+                continue
+            padrao = _para_int_ou_none(r.get("PADRAO"))
+            if padrao is not None and padrao >= 0:
+                limites[tipo]["padrao"] = padrao
+            limites[tipo]["temp"] = _para_int_ou_none(r.get("TEMPORARIO"))
+            limites[tipo]["fim"] = _para_data_ou_none(r.get("VIGENCIA_FIM"))
+    except Exception:
+        pass
+    return limites
+
+def limite_vigente(tipo, limites=None, hoje=None):
+    """Limite mensal em vigor HOJE para 'LEITOR' ou 'COMENTARISTA': o temporário, se ainda dentro
+    da vigência (até a data final, inclusive); senão, o padrão. Retorna (valor, eh_temporario)."""
+    limites = limites if limites is not None else obter_limites_servico()
+    hoje = hoje or agora_brasil().date()
+    L = limites[tipo]
+    if L["temp"] is not None and L["fim"] is not None and hoje <= L["fim"]:
+        return L["temp"], True
+    return L["padrao"], False
+
+def obter_ou_criar_aba_limites(sh):
+    """Retorna a worksheet 'Limites_Servico', criando-a com os padrões iniciais se não existir."""
+    try:
+        return sh.worksheet("Limites_Servico")
+    except gspread.exceptions.WorksheetNotFound:
+        ws = sh.add_worksheet(title="Limites_Servico", rows=10, cols=4)
+        ini = _limites_iniciais()
+        ws.update('A1', [CABECALHO_LIMITES,
+                         ["LEITOR", ini["LEITOR"]["padrao"], "", ""],
+                         ["COMENTARISTA", ini["COMENTARISTA"]["padrao"], "", ""]])
+        return ws
+
+def salvar_limite_servico(sh, tipo, padrao=None, temp="keep", fim="keep"):
+    """Atualiza a linha do tipo. padrao=None mantém o padrão; temp/fim='keep' mantêm;
+    temp=None e fim=None limpam o limite temporário."""
+    ws = obter_ou_criar_aba_limites(sh)
+    dados = ws.get_all_values()
+    linha = None
+    for idx, row in enumerate(dados[1:], start=2):
+        if row and row[0].strip().upper() == tipo:
+            linha = idx
+            break
+    if linha is None:
+        ws.append_row([tipo, "", "", ""], insert_data_option="INSERT_ROWS")
+        linha = len(dados) + 1
+    if padrao is not None:
+        gravar_celula(ws, linha, 2, int(padrao))
+    if temp != "keep":
+        gravar_celula(ws, linha, 3, "" if temp is None else int(temp))
+    if fim != "keep":
+        gravar_celula(ws, linha, 4, "" if fim is None else fim.strftime("%d/%m/%Y"))
+    obter_limites_servico.clear()
 
 def limite_mensal_do_perfil():
-    """Retorna o limite mensal de serviços válido AGORA para o perfil logado.
-    Perfil 2 (Comentarista) tem limite temporário de 8 até 30/09/2026; depois volta a 4."""
-    if st.session_state.user_profile == "2":
-        if date.today() <= DATA_FIM_LIMITE_TEMPORARIO:
-            return LIMITE_SERVICOS_NO_MES_COMENTARISTA_TEMPORARIO
-        return LIMITE_SERVICOS_NO_MES_COMENTARISTA
-    return LIMITE_SERVICOS_NO_MES_PADRAO
+    """Limite mensal de serviços válido AGORA para o perfil logado (perfil 2 = comentarista;
+    os demais = leitor), conforme Menu ADM > Limites de Serviço."""
+    tipo = "COMENTARISTA" if st.session_state.user_profile == "2" else "LEITOR"
+    return limite_vigente(tipo)[0]
 
 def limite_mensal_atingido(escala, nome_usuario, data_referencia):
     """O ADM (perfil 3) não tem limite mensal de serviços."""
@@ -2012,7 +2099,7 @@ elif st.session_state.pagina == "gestao_usuarios":
                         st.error(f"Não foi possível excluir: {erro_manual}")
         st.markdown("---")
         st.markdown("**Gestão de Usuários**")
-        aba_bloqueio, aba_mensagem, aba_suspensao, aba_sem_escala, aba_trava = st.tabs(["Bloquear/Desbloquear", "Inserir Mensagem", "Suspensão de Leitor", "Quem Não Serviu", "Trava de Escala"])
+        aba_bloqueio, aba_mensagem, aba_suspensao, aba_sem_escala, aba_trava, aba_limites = st.tabs(["Bloquear/Desbloquear", "Inserir Mensagem", "Suspensão de Leitor", "Quem Não Serviu", "Trava de Escala", "Limites de Serviço"])
 
         with aba_bloqueio:
             st.write("Bloqueie ou desbloqueie o acesso de um usuário pelo ID (Senha). Um usuário bloqueado não consegue fazer login.")
@@ -2177,6 +2264,61 @@ elif st.session_state.pagina == "gestao_usuarios":
                             st.success(f"Dia {data_travada.strftime('%d/%m/%Y')} destravado.")
                             time.sleep(2.5)
                             st.rerun()
+
+        with aba_limites:
+            st.write("Defina quantas vezes por mês leitores e comentaristas podem servir. O **limite padrão** vale sempre; "
+                     "o **limite temporário** sobrepõe o padrão até a data final da vigência (inclusive) e, depois dela, "
+                     "o app volta sozinho ao padrão. O ADM não tem limite.")
+            limites_atuais = obter_limites_servico()
+            hoje_lim = agora_brasil().date()
+            for tipo_lim, rotulo_lim in (("LEITOR", "Leitores (perfil 1)"), ("COMENTARISTA", "Comentaristas (perfil 2)")):
+                L = limites_atuais[tipo_lim]
+                valor_vig, eh_temp = limite_vigente(tipo_lim, limites_atuais, hoje_lim)
+                st.markdown("---")
+                st.markdown(f"**{rotulo_lim}**")
+                st.write(f"Limite em vigor hoje: **{valor_vig}** serviços/mês" + (" (temporário)" if eh_temp else " (padrão)"))
+                st.write(f"Limite padrão: **{L['padrao']}**")
+                if L["temp"] is not None and L["fim"] is not None:
+                    if hoje_lim <= L["fim"]:
+                        st.write(f"Limite temporário: **{L['temp']}** até **{L['fim'].strftime('%d/%m/%Y')}**")
+                    else:
+                        st.write(f"Limite temporário expirado (era {L['temp']} até {L['fim'].strftime('%d/%m/%Y')}); vale o padrão.")
+                else:
+                    st.write("Limite temporário: nenhum")
+
+                col_p1, col_p2 = st.columns([2, 1])
+                novo_padrao = col_p1.number_input("Novo limite padrão:", min_value=1, max_value=31, value=int(L["padrao"]), step=1, key=f"lim_padrao_{tipo_lim}")
+                col_p2.write("")
+                col_p2.write("")
+                if col_p2.button("Salvar padrão", key=f"btn_lim_padrao_{tipo_lim}"):
+                    try:
+                        salvar_limite_servico(get_connection(), tipo_lim, padrao=novo_padrao)
+                        st.success(f"Limite padrão de {rotulo_lim.split(' (')[0].lower()} alterado para {int(novo_padrao)}.")
+                        time.sleep(2.0)
+                        st.rerun()
+                    except Exception as erro_lim:
+                        st.error(f"Não foi possível salvar: {erro_lim}")
+
+                col_t1, col_t2 = st.columns(2)
+                novo_temp = col_t1.number_input("Novo limite temporário:", min_value=1, max_value=31, value=int(L["temp"]) if L["temp"] else int(L["padrao"]), step=1, key=f"lim_temp_{tipo_lim}")
+                nova_fim = col_t2.date_input("Vale até (data final):", value=max(hoje_lim, L["fim"]) if L["fim"] else hoje_lim, min_value=hoje_lim, format="DD/MM/YYYY", key=f"lim_fim_{tipo_lim}")
+                col_b1, col_b2 = st.columns(2)
+                if col_b1.button("Aplicar limite temporário", key=f"btn_lim_temp_{tipo_lim}"):
+                    try:
+                        salvar_limite_servico(get_connection(), tipo_lim, temp=novo_temp, fim=nova_fim)
+                        st.success(f"Limite temporário de {int(novo_temp)} aplicado até {nova_fim.strftime('%d/%m/%Y')}.")
+                        time.sleep(2.0)
+                        st.rerun()
+                    except Exception as erro_lim:
+                        st.error(f"Não foi possível salvar: {erro_lim}")
+                if L["temp"] is not None and col_b2.button("Remover limite temporário", key=f"btn_lim_rem_{tipo_lim}"):
+                    try:
+                        salvar_limite_servico(get_connection(), tipo_lim, temp=None, fim=None)
+                        st.success("Limite temporário removido; vale o padrão.")
+                        time.sleep(2.0)
+                        st.rerun()
+                    except Exception as erro_lim:
+                        st.error(f"Não foi possível salvar: {erro_lim}")
 
 elif st.session_state.pagina == "orientacoes":
     # Página de orientações guardada no GitHub, ao lado do app.py (arquivo orientacoes.html);
